@@ -1,78 +1,78 @@
-from crewai import Agent,Crew , Process,Task
-from crewai.project import CrewBase,agent,crew,task
-from crewai import LLM
+import os
+from typing import Dict, List
+
+from crewai import LLM, Agent, Crew, Process, Task
+from crewai.project import CrewBase, agent, crew, task
 from dotenv import load_dotenv
+from pydantic import BaseModel, Field
+
 load_dotenv()
-llm=LLM(model="groq/llama-3.3-70b-versatile")
+
+llm = LLM(model=os.getenv("ATS_MODEL", "groq/llama-3.3-70b-versatile"), temperature=0)
+
+
+class ContentReview(BaseModel):
+    score: float = Field(0, description="Content match score 0-100")
+    strengths: List[str] = Field(default_factory=list)
+    gaps: List[str] = Field(default_factory=list)
+
+
+class FormatReview(BaseModel):
+    score: float = Field(0, description="ATS readability score 0-100")
+    issues: List[str] = Field(default_factory=list)
+
+
+class SectionReview(BaseModel):
+    scores: Dict[str, float] = Field(
+        default_factory=dict, description="Score 0-100 per section, e.g. {'experience': 70}"
+    )
+    comments: Dict[str, str] = Field(default_factory=dict, description="One short comment per section")
+    recommendations: List[str] = Field(default_factory=list, description="Concrete edits to raise the match")
+
+
 @CrewBase
-class ResumeCrew():
-    """Resume crew"""
+class ResumeCrew:
+    """Three independent reviewers. The overall score is computed in Python, not by an LLM."""
+
+    agents_config = "config/agents.yaml"
+    tasks_config = "config/tasks.yaml"
+
     @agent
-    def content_matching_agent(self) -> Agent:  # Renamed to match the expected name
-        return Agent(
-            config=self.agents_config['content_matching_agent'],
-            verbose=True,
-            llm=llm
-        )
-    
+    def content_matching_agent(self) -> Agent:
+        return Agent(config=self.agents_config["content_matching_agent"], llm=llm, verbose=True)
+
     @agent
     def format_matching_agent(self) -> Agent:
-        return Agent(
-            config=self.agents_config['format_matching_agent'],
-            verbose=True,
-            llm=llm
-        )
-    
-    @agent 
-    def section_specific_agent(self) -> Agent:
-        return Agent(
-            config=self.agents_config['section_specific_agent'],
-            verbose=True,
-            llm=llm
-        )
-    
+        return Agent(config=self.agents_config["format_matching_agent"], llm=llm, verbose=True)
+
     @agent
-    def overall_score_agent(self) -> Agent:
-        return Agent(
-            config=self.agents_config['overall_score_agent'],
-            verbose=True,
-            llm=llm
-        )
-    
+    def section_specific_agent(self) -> Agent:
+        return Agent(config=self.agents_config["section_specific_agent"], llm=llm, verbose=True)
+
     @task
     def content_match_task(self) -> Task:
         return Task(
-            config=self.tasks_config['content_match_task'],
-            # Don't reference the task itself in the context
-            agent=self.content_matching_agent()  # Reference the agent directly
+            config=self.tasks_config["content_match_task"],
+            agent=self.content_matching_agent(),
+            output_pydantic=ContentReview,
         )
-    
+
     @task
     def format_match_task(self) -> Task:
         return Task(
-            config=self.tasks_config['format_match_task'],
-            agent=self.format_matching_agent()  # Reference the agent directly
+            config=self.tasks_config["format_match_task"],
+            agent=self.format_matching_agent(),
+            output_pydantic=FormatReview,
         )
-    
+
     @task
     def section_specific_task(self) -> Task:
         return Task(
-            config=self.tasks_config['section_specific_task'],
-            agent=self.section_specific_agent()  # Reference the agent directly
+            config=self.tasks_config["section_specific_task"],
+            agent=self.section_specific_agent(),
+            output_pydantic=SectionReview,
         )
-    
-    @task
-    def combined_overall_score_task(self) -> Task:
-        return Task(
-            config=self.tasks_config['overall_score_task'],
-            agent=self.overall_score_agent()  # Reference the agent directly
-        )
-    
+
     @crew
     def crew(self) -> Crew:
-        return Crew(
-            agents=self.agents,
-            tasks=self.tasks,
-            verbose=True,
-            process=Process.sequential
-        )
+        return Crew(agents=self.agents, tasks=self.tasks, process=Process.sequential, verbose=True)
